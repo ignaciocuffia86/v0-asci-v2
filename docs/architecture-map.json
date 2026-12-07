@@ -1,20 +1,20 @@
 {
   "meta": {
     "name": "ASCI — Mapa de arquitectura v2 + v3",
-    "generatedAt": "2026-08-24",
+    "generatedAt": "2026-12-07",
     "repo": "ignaciocuffia86/v0-asci-v2",
-    "summary": "Monorepo Next.js único donde conviven ASCI v2 (producción, schema public) y ASCI v3 (multitenant, schema v3) sobre la MISMA base Supabase. El aislamiento es por schema, no por proyecto ni por base. Actualización 2026-08-24, repaso completo de los 21 PRs que entraron desde que se armó el mapa (las dos pasadas anteriores fueron quirúrgicas y dejaron todo lo demás congelado en el 4-ago). Lo que cambió, por orden de peso: (1) SEGURIDAD — los cinco hallazgos P0 están cerrados (guard de superadmin en las server actions privilegiadas, assertCron en los 11 crons, REVOKE de los 9 RPC de export a anon, proxy-image con allowlist exacta y sin redirects, cabeceras de seguridad con CSP en Report-Only), y con ellos el endpoint público /api/test-alert, que se borró. (2) MIGRACIONES VERSIONADAS — supabase/migrations tiene 19 archivos con baseline sellada; OPT-14 dejó de ser cierta. Se sumó un gate de CI (typecheck + lint + tests) y next build volvió a fallar por errores de tipo. (3) TRES SERVIDORES MCP, no uno: el estándar (37 tools, sobre las señales del diccionario), Explore (8 tools, sobre la tabla CRUDA de contactos y vacantes) y Perfiles (3 tools, persona-first, para buscar TALENTO con contacto personal). Comparten auth, rate limit y telemetría; se separan por scope y por prefijo de tool_name. (4) EL BOOKMARK DE v3 ES LA RADIOGRAFÍA COMERCIAL — una sola vista sin pestañas, con resumen ejecutivo, scorecard, movimientos de personal, vacantes, radar de noticias, ángulos, riesgos, decisores (Apollo) y método. Lo determinístico se arma en cada render; los tres textos con IA se cachean en v3.account_reports por fingerprint de inputs (~US$0,001) y las noticias se buscan solas al seguir la cuenta y por cron. (5) lib/shared/ EXISTE — el contrato de evidencia, la búsqueda de noticias y el pipeline de decisores de Apollo son un único módulo que llaman las dos versiones. Es la frontera que OPT-12 pedía, todavía practicada y no declarada por lint. (6) Perplexity RETIRADO: era el último canal de IA fuera de v3.ai_usage_log. Hoy todo el consumo pasa por el AI Gateway.",
+    "summary": "Monorepo Next.js único donde conviven ASCI v2 (producción, schema public) y ASCI v3 (multitenant, schema v3) sobre la MISMA base Supabase. El aislamiento es por schema, no por proyecto ni por base. Actualización 2026-12-07: repaso de los 75 commits que entraron desde el 24-ago (casi todos del 24 al 27-ago, más #154 el 08-sep y #165 el 26-nov), verificados contra el código de hoy. Lo que cambió, por orden de peso: (1) CUATRO SERVIDORES MCP y 56 tools: el estándar y el nuevo ADMIN comparten UNA registración de 45 tools (lib/v3/mcp-server-tools.ts, createV3McpHandler); admin sólo difiere en las descripciones y en exigir una credencial 'unrestricted' (scope admin:unrestricted o OAuth de superadmin en el workspace ASCI_ADMIN_WORKSPACE_ID), que apaga cupos de plan. Explore (8) y Perfiles (3) siguen con su andamiaje propio. (2) EJECUCIÓN DIRECTA SOBRE LISTAS: screen_account_list -> estimate_batch (batchPlanHash, que ahora también autoriza créditos de Apollo) -> create_batch_job -> create_export (xlsx/csv en Storage) -> get_cost_summary. Seis tablas nuevas en v3 lo sostienen. (3) APOLLO: cron v3-apollo-org-enrichment vivo cada 10 min drenando una cola sembrada a mano (v3.apollo_company_enrichment) y escribiendo 14 columnas apollo_* en public.companies; barrido de dominio por nombre CONSTRUIDO y PAUSADO (#154, fuera de vercel.json); teléfonos pedidos por MCP que vuelven por el webhook al camino v3. (4) IDENTIDAD: public.contact_identities y fusión reversible de contactos (v3.contact_merges); señales canónicas por (diccionario, persona) en lib/shared/. (5) Hallazgos: ninguno abierto se cerró; cron_executions creció a ~2,1M filas, los createClient crudos volvieron a subir con los crons de Apollo, y el cron sync-users no puede ejecutarse (sólo exporta POST y espera un header que Vercel no manda).",
     "stats": {
-      "tsFiles": 432,
-      "apiRoutes": 55,
+      "tsFiles": 490,
+      "apiRoutes": 58,
       "pages": 50,
-      "crons": 12,
-      "sqlScripts": 241,
-      "migrations": 19,
-      "tablesPublic": 55,
-      "tablesV3": 53,
-      "mcpServers": 3,
-      "mcpTools": 48
+      "crons": 13,
+      "sqlScripts": 268,
+      "migrations": 49,
+      "tablesPublic": 58,
+      "tablesV3": 68,
+      "mcpServers": 4,
+      "mcpTools": 56
     },
     "legend": {
       "zones": {
@@ -158,9 +158,13 @@
       "zone": "v2",
       "layer": 1,
       "kind": "page",
-      "desc": "Home pública con estadisticas precalculadas.",
+      "desc": "Home pública con estadísticas precalculadas. Desde el 26-nov (#165) vende ASCI como servidor MCP, con tipografía Inter / Inter Tight cargada en el layout, favicon SVG, imagen OG nueva y llms.txt. Es sólo copy y UI: no agrega rutas.",
       "files": [
-        "app/(landing)/page.tsx"
+        "app/(landing)/page.tsx",
+        "app/(landing)/layout.tsx",
+        "app/opengraph-image.tsx",
+        "public/llms.txt",
+        "public/llms-full.txt"
       ]
     },
     {
@@ -408,10 +412,10 @@
     {
       "id": "api_apollo_webhook",
       "label": "Webhook Apollo",
-      "zone": "v2",
+      "zone": "shared",
       "layer": 2,
       "kind": "webhook",
-      "desc": "Callback de Apollo autenticado por secreto en el path.",
+      "desc": "Callback de Apollo autenticado por secreto en el path (APOLLO_WEBHOOK_SECRET). Desde el 27-ago (#148) sirve a las DOS versiones: antes de las tres ramas de v2 llama a receivePhoneForV3, que nunca tira, y agrega el resultado v3 a la respuesta y a la metadata de logApolloCall.",
       "files": [
         "app/api/webhooks/apollo/[secret]/route.ts"
       ]
@@ -463,16 +467,32 @@
     },
     {
       "id": "api_mcp_server",
-      "label": "MCP estándar (37 tools)",
+      "label": "MCP estándar (45 tools)",
       "zone": "v3",
       "layer": 2,
       "kind": "mcp",
-      "desc": "El PRIMERO de los tres servidores MCP, y el único que conversa con las señales ya interpretadas por el diccionario. Punto de entrada único para lectura de cuentas, research, contactos y documentos; instrumenta cada tool con auditoría y cuota vía proxy sobre server.tool. Scope base companies:read / signals:read / accounts:read.",
+      "desc": "El PRIMERO de los servidores MCP y el único (junto con admin) que conversa con las señales ya interpretadas por el diccionario. Desde el 26-ago (#139) la ruta tiene 33 líneas: delega TODO en createV3McpHandler({profile:'standard'}) de lib/v3/mcp-server-tools.ts, que registra las 45 tools una sola vez, las envuelve con auditoría y cuota (withToolAudit) y monta transporte y auth. Scope base companies:read / signals:read / accounts:read.",
       "files": [
-        "app/api/v3/mcp/server/[transport]/route.ts"
+        "app/api/v3/mcp/server/[transport]/route.ts",
+        "lib/v3/mcp-server-tools.ts"
       ],
-      "risk": "Ruta monolítica muy grande: concentra registro de tools, auth, cuota y transporte, y el patrón se copió dos veces más (ver OPT-07).",
-      "notes": "Dos tools cambiaron de contrato el 21-ago. get_company_signal_summary acepta detail 'compact' (default en la tool) o 'full': el modo completo devolvía ~10.000 tokens por cuenta —hasta 3 snippets por término, las implementaciones enteras y 30 vacantes con 500 caracteres cada una—, con lo cual validar las 20 cuentas de una búsqueda era inviable y la validación terminaba delegada al usuario. get_company_profile devuelve ahora un bloque firmographics (linkedinUrl, domain, employeesApollo, isPublic, ticker, stockExchange) con null EXPLÍCITO y un fieldNotes que aclara que null significa 'no lo sabemos' y no 'empresa chica'."
+      "risk": "Los conteos de tools escritos a mano ya no coinciden: comentarios en mcp-server-tools.ts y en las rutas server/admin dicen 44 (son 45: request_contact_phones entró después), mcp-export.ts dice 50 y docs/mcp-inventario-y-perfiles.md dice 54 en total y 39 en asci-v3 (son 56 y 45). Medido con perl sobre `.tool(\\s*\"nombre\"`, que agarra las llamadas partidas en varias líneas.",
+      "notes": "Tools sumadas desde el 24-ago en la registración compartida: screen_account_list, estimate_batch, create_batch_job, get_batch_job, create_export, get_cost_summary, build_evidence_icebreaker y request_contact_phones. Del 21-ago sigue vigente: get_company_signal_summary con detail 'compact'/'full' y get_company_profile con firmographics donde null significa 'no lo sabemos'."
+    },
+    {
+      "id": "api_mcp_admin",
+      "label": "MCP admin (45 tools, unrestricted)",
+      "zone": "v3",
+      "layer": 2,
+      "kind": "mcp",
+      "desc": "Cuarto servidor MCP (asci-v3-admin), entró el 26-ago (#136 flag, #139 server, #143 conector de claude.ai). Son las MISMAS 45 tools del estándar, por la misma createV3McpHandler({profile:'admin'}): no se agrega ni se quita ninguna. Difiere en dos cosas: (1) el texto de instructions y 9 ADMIN_DESCRIPTION_RULES que reescriben descripciones vía un Proxy sobre server.tool —por ejemplo, el perfil admin deja de pedir cotización y lugares del plan (#147)—; (2) RECHAZA con 401 toda credencial que no sea unrestricted.",
+      "files": [
+        "app/api/v3/mcp/admin/[transport]/route.ts",
+        "lib/v3/admin-workspace.ts",
+        "lib/v3/mcp-key-scopes.ts"
+      ],
+      "risk": "unrestricted apaga cupos de seguimiento, de research y de enrichment y el enforcement de lugares en estimate/batch. Lo habilitan dos caminos: API key con scope admin:unrestricted, u OAuth de un superadmin global sobre el workspace de ASCI_ADMIN_WORKSPACE_ID. Las reglas de descripción son match de texto: el test de tests/unit/shared/mcp-admin-profile.test.ts prueba el Proxy con reglas de juguete, no que las 9 reales sigan aplicando (según lectura del test; no se corrió).",
+      "notes": "Es la excepción DECLARADA a los cupos: el gasto que no se limita se muestra aparte (sharedSpend en get_cost_summary)."
     },
     {
       "id": "api_mcp_explore",
@@ -562,11 +582,12 @@
       "zone": "shared",
       "layer": 2,
       "kind": "cron",
-      "desc": "Sincroniza auth.users hacia public.profiles. Afecta la identidad que usan v2 y v3.",
+      "desc": "CORREGIDO el 07-dic: NO sincroniza auth.users hacia profiles. Llama a syncAllUsers (app/actions/resend.ts), que recorre auth.admin.listUsers y sincroniza cada usuario con Resend. Y en la práctica NO CORRE: ver OPT-17.",
       "files": [
         "app/api/sync-users/route.ts"
       ],
-      "schedule": "0 2 * * *"
+      "schedule": "0 2 * * *",
+      "risk": "La ruta sólo exporta POST y valida un header x-cron-secret; Vercel Cron llama por GET con Authorization: Bearer. Ver OPT-17."
     },
     {
       "id": "cron_cleanup",
@@ -607,7 +628,7 @@
     },
     {
       "id": "cron_v3_refresh",
-      "label": "cron v3-refresh-accounts (06/07/08)",
+      "label": "cron v3-refresh-accounts (15m, 06-11)",
       "zone": "v3",
       "layer": 2,
       "kind": "cron",
@@ -615,7 +636,7 @@
       "files": [
         "app/api/cron/v3-refresh-accounts/route.ts"
       ],
-      "schedule": "0 6,7,8 * * *"
+      "schedule": "*/15 6-11 * * *"
     },
     {
       "id": "cron_v3_watchdog",
@@ -665,6 +686,35 @@
       ]
     },
     {
+      "id": "cron_v3_apollo_org",
+      "label": "cron v3-apollo-org-enrichment (10m)",
+      "zone": "v3",
+      "layer": 2,
+      "kind": "cron",
+      "desc": "Drena v3.apollo_company_enrichment (status pending/error, attempts < 3, next_attempt_at vencido) contra organizations/bulk_enrich y escribe 14 columnas apollo_* en public.companies, sólo donde están vacías. assertCron + acquire_cron_lock + cron_executions (8.639 corridas en los últimos 30 días, consultado el 07-dic).",
+      "files": [
+        "app/api/cron/v3-apollo-org-enrichment/route.ts",
+        "lib/apollo/org-enrichment-runner.ts"
+      ],
+      "schedule": "*/10 * * * *",
+      "notes": "No hay kill switch por env: el gasto lo gobierna la COLA. Ningún código de la app inserta filas pending; se siembra a mano (SQL o scripts/460_apollo_org_enrichment.mjs con --max-credits). Corta antes por margen de cuota (20), presupuesto de 45 s o fallo. Detalle menor: attempts tiene default 1, así que una fila sembrada sin attempts=0 recibe dos intentos reales y no tres."
+    },
+    {
+      "id": "cron_v3_apollo_domain",
+      "label": "cron v3-apollo-domain-lookup (PAUSADO)",
+      "zone": "v3",
+      "layer": 2,
+      "kind": "cron",
+      "desc": "Barrido de dominio por nombre para las empresas sin website (el 88% del catálogo que no entra a Apollo, #151): organizations/search, gratis pero con cuota de 400/h, presupuesto 350/h contado en apollo_api_calls. Sólo escribe website/logo/org id cuando el match es auto_ok y la columna está vacía. PAUSADO el 08-sep (#154): la ruta existe y responde con el secreto de cron, pero NO está en vercel.json.",
+      "files": [
+        "app/api/cron/v3-apollo-domain-lookup/route.ts",
+        "lib/apollo/domain-lookup-runner.ts",
+        "lib/apollo/domain-lookup.ts"
+      ],
+      "schedule": "pausado (no está en vercel.json)",
+      "notes": "La cola v3.apollo_domain_lookup ya está sembrada: ~420.750 filas según pg_class (07-dic). Según el comentario de la ruta, un barrido completo son ~50 días a 350/h."
+    },
+    {
       "id": "svc_supabase",
       "label": "Clientes Supabase",
       "zone": "shared",
@@ -706,14 +756,15 @@
     },
     {
       "id": "svc_apollo",
-      "label": "Apollo (11 módulos)",
-      "zone": "v2",
+      "label": "Apollo (18 módulos)",
+      "zone": "shared",
       "layer": 3,
       "kind": "service",
-      "desc": "Search, enrich, organizations, cache por hash de query, validación de títulos, parsers y dominio. El pipeline de búsqueda de decisores salió de acá a lib/shared/ el 21-ago para que lo usen las dos versiones; v2 quedó como wrapper.",
+      "desc": "Search, enrich, organizations, cache por hash de query, validación de títulos, parsers y dominio. El pipeline de decisores vive en lib/shared/ desde el 21-ago. Desde el 26-ago suma el enrichment de ORGANIZACIONES —bulk_enrich de a 10 dominios (bulk-organizations.ts) y un único escritor de columnas (company-writer.ts) que usan tanto el cron como el camino on-demand de organizations.ts—, lectura de rate limits por cabecera (rate-limits.ts) y el barrido de dominio por nombre (domain-lookup*.ts). Por eso pasa de v2 a shared.",
       "files": [
         "lib/apollo/"
-      ]
+      ],
+      "notes": "Defectos corregidos el 26-ago que conviene no reintroducir: el enrichment de organizaciones SÍ cuesta créditos y el ledger lo anotaba en cero (countEnrichCredits); bulk_enrich no devuelve tecnologías y eso rompía la guarda del cache (hasEnrichment); las filas en error nunca volvían a la cola y no había tope de intentos (MAX_ATTEMPTS=3, reintento a los 30 min)."
     },
     {
       "id": "svc_shared_apollo_dm",
@@ -737,8 +788,12 @@
       "desc": "Parseo de CSV, normalización y materializacion por lotes idempotentes.",
       "files": [
         "app/actions/ingest.ts",
-        "lib/normalize-utils.ts"
-      ]
+        "lib/normalize-utils.ts",
+        "supabase/migrations/20260825160000_consolidar_funciones_vivas.sql",
+        "supabase/migrations/20260825161000_merge_conserva_identidad.sql",
+        "supabase/migrations/20260825162000_etl_jobs_no_ensucia_identidad.sql"
+      ],
+      "notes": "Fase 0 (25-ago): el pipeline dejó de perder y ensuciar identidad de empresas. Una sola normalización canónica (company_core_name; se borró normalize_company_name), merge_companies conserva identidad y linkedin_company_id, y el ETL de vacantes no pisa la identidad de la empresa."
     },
     {
       "id": "svc_dedupe",
@@ -830,6 +885,18 @@
       "notes": "Antes eran tres dialectos del mismo idioma: cada motor le agregaba a SU tabla la columna que necesitaba y llenaba las que se acordaba. Medido al 2026-08-17: 1.133 de 1.133 noticias con bookmark_id nulo, 0 filas con sourced_by_workspace, y un workaround con race condition en persistClientNews porque v3 no se animaba a tocar un índice parcial de v2. PRODUCED_BY se valida en TypeScript y no con un CHECK en la base a propósito: sumar un motor nuevo no tiene que exigir una migración —lección directa del CHECK de company_news.source, que tardó dos migraciones en soltar 'parallel'."
     },
     {
+      "id": "svc_shared_canonical_signals",
+      "label": "Señales canónicas (compartido)",
+      "zone": "shared",
+      "layer": 3,
+      "kind": "service",
+      "desc": "Capa 1 (24-ago): una señal es (entrada del diccionario, persona), no una fila de public.signals. personKeyOf/signalKeyOf colapsan las filas duplicadas por re-ingesta; linkedin-profile.ts normaliza slug, sufijo y base de la URL de perfil. Lo usan el resumen de señales de v3 y el drawer de v2, así que los dos cuentan igual.",
+      "files": [
+        "lib/shared/canonical-signals.ts",
+        "lib/shared/linkedin-profile.ts"
+      ]
+    },
+    {
       "id": "svc_shared_news",
       "label": "Búsqueda de noticias compartida",
       "zone": "shared",
@@ -862,9 +929,11 @@
       "kind": "service",
       "desc": "normalize_country + trigger trg_normalize_country. Escribe el NOMBRE del país, no ISO.",
       "files": [
-        "lib/normalize-utils.ts"
+        "lib/normalize-utils.ts",
+        "app/api/v3/admin/normalize-country-phase5/route.ts"
       ],
-      "risk": "companies.country_normalized guarda nombre ('Argentina'). Los exports de v2 filtran contra esa columna: escribir ISO ahi rompe v2 en silencio. El ISO de v3 va en hq_country_iso."
+      "risk": "companies.country_normalized guarda nombre ('Argentina'). Los exports de v2 filtran contra esa columna: escribir ISO ahi rompe v2 en silencio. El ISO de v3 va en hq_country_iso.",
+      "notes": "app/api/v3/admin/normalize-country-phase5 es un endpoint MANUAL (no está en vercel.json) para la Fase 5 de normalización de país con IA. Valida su propio Bearer contra CRON_SECRET o API_SECRET con startsWith, en vez de pasar por assertCron."
     },
     {
       "id": "svc_v3_research",
@@ -950,6 +1019,21 @@
       ]
     },
     {
+      "id": "svc_v3_phones",
+      "label": "Teléfonos (pedido y bandeja)",
+      "zone": "shared",
+      "layer": 3,
+      "kind": "service",
+      "desc": "request_contact_phones (#150) pide a Apollo el waterfall de teléfono (people/match con run_waterfall_phone y webhook_url, ~5 créditos) para hasta 50 contactos por llamada, sólo con email verificado y rol matcheado, salteando a quien ya tiene teléfono o pedido en curso. El número vuelve ASINCRÓNICO por el webhook: receivePhoneForV3 (#148) lo escribe en public.apollo_contacts_cache —sólo si estaba vacío— y mueve v3.account_contacts.phone_status de pending a received o not_available.",
+      "files": [
+        "lib/v3/services/mcp-contact-phones.ts",
+        "lib/v3/services/contact-phone-inbox.ts",
+        "lib/shared/phone-status.ts"
+      ],
+      "notes": "phone_status habla UN vocabulario en v2 y v3 desde #147 (not_requested | pending | received | not_available, con CHECK en v3.account_contacts). Exige scope contacts:write, cuenta guardada y userConfirmed; sin APOLLO_WEBHOOK_SECRET y URL pública falla ANTES de gastar, porque Apollo cobra el reveal aunque el número no tenga adónde volver. #149: antes de salir a Apollo se mira el cache compartido (splitByContactCache). #150 además copió al cache los teléfonos que v2 ya había pagado (106 filas, según el mensaje del commit).",
+      "risk": "Un pedido 'pending' no vence nunca: ver OPT-19."
+    },
+    {
       "id": "svc_v3_jobs",
       "label": "Vacantes v3",
       "zone": "shared",
@@ -974,7 +1058,8 @@
       "desc": "Import interactivo de cuentas por archivo a un workspace: se sube, se resuelven los matches contra companies, el usuario REVISA y recién al confirmar se hace followAccount por fila. Opcionalmente puentea a v2 creando bookmarks para usuarios seleccionados.",
       "files": [
         "lib/v3/services/account-import.ts",
-        "app/actions/v3/account-imports.ts"
+        "app/actions/v3/account-imports.ts",
+        "app/api/v3/account-imports/blob-upload/route.ts"
       ],
       "notes": "No reusa la cola ETL de v2 (import_batches/import_rows) a propósito: agregar un batch_type nuevo exige tocar el PL/pgSQL de process_import_batch, y este flujo es interactivo, no de cola. Reemplaza a app/actions/v3/csv-import.ts, que era el peor tipo de código muerto —una feature completa contra tablas que no existían (ver DEAD-01)."
     },
@@ -1022,9 +1107,13 @@
       "zone": "v3",
       "layer": 3,
       "kind": "service",
-      "desc": "Cruza los docs de valor del tenant con las señales de la cuenta.",
+      "desc": "Dos caminos. DETERMINÍSTICO (#124, 24-ago): build_evidence_icebreaker arma el texto con una plantilla que cita la evidencia persistida, sin llamar a ningún modelo, con registro voseo/tuteo/usted por país y la evidencia cercada como texto no confiable. CON IA: generate_account_icebreaker del MCP y la tool de chat siguen llamando a generateText con MODELS.WRITER.",
       "files": [
-        "lib/v3/services/icebreakers.ts"
+        "lib/v3/services/icebreakers.ts",
+        "lib/v3/services/icebreaker-deterministic.ts",
+        "lib/v3/services/icebreaker-template.ts",
+        "lib/v3/services/icebreaker-register.ts",
+        "lib/v3/services/untrusted-text.ts"
       ]
     },
     {
@@ -1067,12 +1156,63 @@
       "zone": "v3",
       "layer": 3,
       "kind": "service",
-      "desc": "Implementación de las tools de lectura, ciclo de vida de cuenta y circuito client-assisted.",
+      "desc": "Registración única de las 45 tools del MCP estándar/admin (registerV3Tools + createV3McpHandler) e implementación de lectura, ciclo de vida de cuenta, circuito client-assisted y, desde el 24-ago, el circuito de ejecución directa sobre listas (screening, cotización, lote, export, costo) y el pedido de teléfonos.",
       "files": [
         "lib/v3/mcp-read-tools.ts",
         "lib/v3/mcp-account-lifecycle.ts",
-        "lib/v3/mcp-client-ai.ts"
+        "lib/v3/mcp-client-ai.ts",
+        "lib/v3/mcp-server-tools.ts"
       ]
+    },
+    {
+      "id": "svc_v3_screening",
+      "label": "Screening de listas",
+      "zone": "v3",
+      "layer": 3,
+      "kind": "service",
+      "desc": "screen_account_list: concilia una lista del cliente (hasta 100 nombres) contra el catálogo y los términos pedidos, con evidencia por cuenta. Llama a la RPC v3.screen_account_list y persiste el resultado en v3.mcp_screenings para que el export no recalcule.",
+      "files": [
+        "lib/v3/services/screen-account-list.ts",
+        "supabase/migrations/20260826215500_screening_clave_propia_y_localidad_por_senal.sql"
+      ],
+      "notes": "Tiene clave de matching PROPIA (public.company_screen_key, más laxa que company_core_name y usada sólo acá) y localidad por señal (#145). La RPC se reemplazó dos veces el 24-ago con defectos que sólo aparecieron contra producción, la misma lección que CLAUDE.md registra para el matching de empresas."
+    },
+    {
+      "id": "svc_v3_batch",
+      "label": "Cotización y lote (batchPlanHash)",
+      "zone": "v3",
+      "layer": 3,
+      "kind": "service",
+      "desc": "estimate_batch cotiza un lote (hasta 200 cuentas; research, enrichment o ambos) y guarda el plan con un batchPlanHash; create_batch_job lo consume UNA vez —idempotente por (workspace, hash)—, guarda las cuentas, lanza el research y sigue cada ítem; get_batch_job reporta avance. Una sola confirmación del usuario cubre todo el lote.",
+      "files": [
+        "lib/v3/services/mcp-batch-estimate.ts",
+        "lib/v3/services/mcp-batch-job.ts"
+      ],
+      "notes": "Desde #140/#141 el hash también autoriza créditos de Apollo: mcp_batch_jobs.enrichment_credits_authorized/spent y la RPC v3.increment_batch_credits, que el enrichment de contactos llama al gastar. #144: el tope de cargos dejó de recortar en silencio."
+    },
+    {
+      "id": "svc_v3_mcp_export",
+      "label": "Export MCP",
+      "zone": "v3",
+      "layer": 3,
+      "kind": "service",
+      "desc": "create_export: escribe un screening en xlsx o csv al bucket workspace-exports de Supabase Storage, firma la URL y registra el archivo en v3.mcp_exports con vencimiento.",
+      "files": [
+        "lib/v3/services/mcp-export.ts"
+      ]
+    },
+    {
+      "id": "svc_v3_spend",
+      "label": "Ledger y resumen de gasto",
+      "zone": "v3",
+      "layer": 3,
+      "kind": "service",
+      "desc": "Dos piezas: recordApifyRun (spend-ledger.ts, nunca tira, upsert por run_id) anota el costo REAL de cada corrida de Apify leído de actor-runs/{id}.usageTotalUsd (#142); get_cost_summary (mcp-cost-summary.ts) junta después del hecho IA medida (v3.ai_usage_log), Apollo estimado (contact_enrichment_runs) y Apify (v3.apify_runs), por lote o por período, declarando la calidad de cada número (#138).",
+      "files": [
+        "lib/v3/services/spend-ledger.ts",
+        "lib/v3/services/mcp-cost-summary.ts"
+      ],
+      "risk": "No cubre todo el gasto: ver OPT-18."
     },
     {
       "id": "svc_v3_mcp_auth",
@@ -1080,11 +1220,13 @@
       "zone": "v3",
       "layer": 3,
       "kind": "service",
-      "desc": "OAuth, API keys y resolución de acceso/plan por request, para los TRES servidores MCP. Cada uno tiene su tipo de key y su scope (standard, explore:read, profiles:read); el consentimiento OAuth los ofrece por separado.",
+      "desc": "OAuth, API keys y resolución de acceso/plan por request, para los CUATRO servidores MCP. Tipos de key: standard, explore:read, profiles:read y admin (standard + admin:unrestricted); keyTypeFromScopes los resuelve en ese orden de precedencia (admin primero). effectiveApiKeyScopes expande las keys legacy 'read'/'write' (sin eso, la key standard no alcanzaba nueve tools de su propio MCP: fix del 24-ago).",
       "files": [
         "lib/v3/mcp-auth.ts",
         "lib/v3/mcp-oauth.ts",
-        "lib/v3/api-key-access.ts"
+        "lib/v3/api-key-access.ts",
+        "lib/v3/mcp-key-scopes.ts",
+        "lib/v3/admin-workspace.ts"
       ],
       "notes": "Dos bugs del mismo origen, corregidos el 13-ago: explore:read y profiles:read existían como scope de API key pero NO en el catálogo OAuth, así que sanitizeScopes los descartaba y ningún token OAuth podía usar esos servidores. La lección: el catálogo OAuth y el de API keys son dos listas y hay que tocar las dos."
     },
@@ -1222,7 +1364,7 @@
       "zone": "shared",
       "layer": 4,
       "kind": "table",
-      "desc": "Nucleo del dato: ~488k empresas. v3 la referencia 33 veces y le agrego hq_country_iso.",
+      "desc": "Núcleo del dato: ~530k empresas (estimación de pg_class, 07-dic; eran ~488k). Desde el 26-ago guarda 14 columnas apollo_* (tecnologías con índice GIN, revenue, año de fundación, keywords, crecimiento y dotación por área, industrias, NAICS/SIC, ciudad, provincia, ticker) y linkedin_company_id write-once (pasó de 3.955 a 14.481 según el commit e8e1d75).",
       "tables": [
         "public.companies"
       ],
@@ -1242,15 +1384,34 @@
       "notes": "Tiene ~1 GB de índices GIN: los UPDATE masivos son no-HOT y caros. Las fechas de puesto YA venían en el export crudo y quedaban guardadas en import_rows.row_data, pero process_contact_batch_internal nunca las leía, así que se perdían al materializar; parse_position_date las normaliza desde 'YYYY-MM' / 'YYYY-MM-DD' / 'YYYY' a date o NULL, nunca a error."
     },
     {
+      "id": "db_contact_identities",
+      "label": "public.contact_identities / v3.contact_merges",
+      "zone": "shared",
+      "layer": 4,
+      "kind": "table",
+      "desc": "Identidad de persona separada de la fila: cada contacto tiene N identidades (linkedin_slug, linkedin_suffix, email, phone) que mantiene el trigger trg_sync_contact_identities, y resolve_contact_id decide a qué contacto pertenece una fila nueva del ETL. v3.contact_merges registra cada fusión con snapshot del duplicado para poder revertirla (revert_contact_merge).",
+      "tables": [
+        "public.contact_identities",
+        "v3.contact_merges"
+      ],
+      "files": [
+        "supabase/migrations/20260825000000_contact_identity_resolution.sql",
+        "supabase/migrations/20260825001000_contact_merge.sql",
+        "supabase/migrations/20260825163000_previous_positions_aditivo.sql"
+      ],
+      "notes": "~1,49M identidades y ~1.250 fusiones (pg_class, 07-dic). El perfil vigente manda sobre el contenido (no el master) y se vetan perfiles discordantes; las posiciones previas se fusionan de forma aditiva (merge_previous_positions)."
+    },
+    {
       "id": "db_job_postings",
       "label": "public.job_postings",
       "zone": "shared",
       "layer": 4,
       "kind": "table",
-      "desc": "Vacantes: insumo del diccionario en v2 y de la interpretacion en v3.",
+      "desc": "Vacantes: insumo del diccionario en v2 y de la interpretación en v3. Desde el 25-ago la ingesta parsea el posted_at REAL (parse_job_posted_at) y se recuperó la fecha de 25.056 vacantes mal fechadas (tabla de reparación public.job_posted_at_repair, reversible).",
       "tables": [
         "public.job_postings"
-      ]
+      ],
+      "notes": "is_active NUNCA fue cierto y se dejó de leer en las RPC de export, búsqueda y explore (migración 20260825141319). Los conteos de vacantes son históricos, y el MCP lo dice."
     },
     {
       "id": "db_company_news",
@@ -1316,12 +1477,28 @@
       "notes": "Está indexado por dominio de la empresa, no por companyId. Es cache legacy sólo de nombre: es la tabla que lee getCompanyCachedContacts de v3."
     },
     {
+      "id": "db_apollo_org_enrichment",
+      "label": "v3.apollo_company_enrichment / apollo_domain_lookup",
+      "zone": "v3",
+      "layer": 4,
+      "kind": "table",
+      "desc": "Las dos colas-checkpoint de Apollo por empresa (PK company_id, status, attempts, next_attempt_at, payload). apollo_company_enrichment: ~640 filas; apollo_domain_lookup: ~420.750 sembradas de una vez con company_core_name (estimaciones de pg_class, 07-dic).",
+      "tables": [
+        "v3.apollo_company_enrichment",
+        "v3.apollo_domain_lookup"
+      ],
+      "files": [
+        "supabase/migrations/20260826120000_apollo_enrichment_columnas_y_checkpoint.sql",
+        "supabase/migrations/20260827205412_checkpoint_de_dominio_por_nombre.sql"
+      ]
+    },
+    {
       "id": "db_dictionary",
       "label": "Diccionario (6 tablas)",
       "zone": "shared",
       "layer": 4,
       "kind": "table",
-      "desc": "Vendors, productos, procesos, jobs, matches y cache de patrones.",
+      "desc": "Vendors, productos, procesos, jobs, matches y cache de patrones. Desde el 24-ago dictionary_products tiene taxonomía de tres ejes (categoria, ciclo_vida) y keywords con co-ocurrencia (keywords_contexto, keywords_excluye); el 25-ago se impuso 'un keyword, una entrada' con plan y reparación reversibles en v3 (keyword_ownership_plan/moves, signal_keyword_repairs, dictionary_snapshot).",
       "tables": [
         "public.dictionary_vendors",
         "public.dictionary_products",
@@ -1384,11 +1561,11 @@
       "zone": "v2",
       "layer": 4,
       "kind": "table",
-      "desc": "Log de ejecuciones de cron: ~1,3M de filas.",
+      "desc": "Log de ejecuciones de cron: ~2,1M de filas (pg_class, 07-dic; eran ~1,3M).",
       "tables": [
         "public.cron_executions"
       ],
-      "risk": "Sin RLS y cleanup_old_import_data NO la purga: crece sin techo (ver OPT-05)."
+      "risk": "Tiene RLS desde el 18-ago, pero cleanup_old_import_data NO la purga: crece sin techo (ver OPT-05)."
     },
     {
       "id": "db_workspaces",
@@ -1574,6 +1751,29 @@
       "tables": [
         "v3.mcp_request_logs",
         "v3.mcp_usage_reservations"
+      ]
+    },
+    {
+      "id": "db_mcp_execution",
+      "label": "Ejecución MCP (6 tablas)",
+      "zone": "v3",
+      "layer": 4,
+      "kind": "table",
+      "desc": "Estado del circuito de ejecución directa: screenings persistidos, exports con vencimiento (más el bucket workspace-exports de Storage), planes cotizados por batchPlanHash, lotes con sus ítems y créditos de Apollo autorizados/gastados, y el ledger de corridas de Apify con su costo real.",
+      "tables": [
+        "v3.mcp_screenings",
+        "v3.mcp_exports",
+        "v3.mcp_batch_plans",
+        "v3.mcp_batch_jobs",
+        "v3.mcp_batch_job_items",
+        "v3.apify_runs"
+      ],
+      "files": [
+        "supabase/migrations/20260824210819_mcp_batch_plans.sql",
+        "supabase/migrations/20260825015932_mcp_screenings_and_exports.sql",
+        "supabase/migrations/20260825020834_mcp_batch_jobs.sql",
+        "supabase/migrations/20260826191459_apollo_en_el_batch_plan_hash.sql",
+        "supabase/migrations/20260826203230_ledger_de_gasto_por_empresa.sql"
       ]
     },
     {
@@ -2649,31 +2849,31 @@
     },
     {
       "id": "e189",
-      "from": "svc_shared_news",
-      "to": "svc_research_engine",
+      "from": "ext_mcp_client",
+      "to": "api_mcp_admin",
       "kind": "call",
-      "label": "collect -> structure -> verify"
+      "label": "tool call (admin:unrestricted)"
     },
     {
       "id": "e190",
-      "from": "svc_shared_news",
-      "to": "svc_shared_evidence",
+      "from": "api_mcp_admin",
+      "to": "svc_v3_mcp_auth",
       "kind": "call",
-      "label": "recordEvidenceBatch"
+      "label": "exige unrestricted"
     },
     {
       "id": "e191",
-      "from": "api_research_v2",
-      "to": "svc_shared_news",
+      "from": "api_mcp_admin",
+      "to": "svc_v3_mcp_tools",
       "kind": "call",
-      "label": "/api/research/news"
+      "label": "mismas 45 tools"
     },
     {
       "id": "e192",
-      "from": "cron_v3_scrape_news",
-      "to": "svc_shared_news",
+      "from": "svc_v3_mcp_tools",
+      "to": "svc_v3_screening",
       "kind": "call",
-      "label": "dos bundles por cuenta"
+      "label": "screen_account_list"
     },
     {
       "id": "e162",
@@ -2849,6 +3049,198 @@
       "to": "svc_shared_apollo_dm",
       "kind": "call",
       "label": "tab de prospectos"
+    },
+    {
+      "id": "e195",
+      "from": "svc_v3_screening",
+      "to": "db_mcp_execution",
+      "kind": "write",
+      "label": "mcp_screenings"
+    },
+    {
+      "id": "e197",
+      "from": "svc_v3_batch",
+      "to": "db_mcp_execution",
+      "kind": "rw",
+      "label": "plans / jobs / items"
+    },
+    {
+      "id": "e201",
+      "from": "svc_v3_mcp_export",
+      "to": "db_mcp_execution",
+      "kind": "rw",
+      "label": "lee screening, registra export"
+    },
+    {
+      "id": "e204",
+      "from": "svc_v3_spend",
+      "to": "db_mcp_execution",
+      "kind": "rw",
+      "label": "apify_runs + lotes"
+    },
+    {
+      "id": "e193",
+      "from": "svc_v3_screening",
+      "to": "db_companies",
+      "kind": "read",
+      "label": "RPC v3.screen_account_list"
+    },
+    {
+      "id": "e194",
+      "from": "svc_v3_screening",
+      "to": "db_signals",
+      "kind": "read"
+    },
+    {
+      "id": "e196",
+      "from": "svc_v3_mcp_tools",
+      "to": "svc_v3_batch",
+      "kind": "call",
+      "label": "estimate / create / get batch"
+    },
+    {
+      "id": "e198",
+      "from": "svc_v3_batch",
+      "to": "svc_v3_research",
+      "kind": "call",
+      "label": "lanza research por cuenta"
+    },
+    {
+      "id": "e199",
+      "from": "svc_v3_batch",
+      "to": "svc_v3_accounts",
+      "kind": "call",
+      "label": "guarda las cuentas"
+    },
+    {
+      "id": "e200",
+      "from": "svc_v3_mcp_tools",
+      "to": "svc_v3_mcp_export",
+      "kind": "call",
+      "label": "create_export"
+    },
+    {
+      "id": "e203",
+      "from": "svc_v3_mcp_tools",
+      "to": "svc_v3_spend",
+      "kind": "call",
+      "label": "get_cost_summary / scrape"
+    },
+    {
+      "id": "e205",
+      "from": "svc_v3_spend",
+      "to": "db_ai_usage",
+      "kind": "read"
+    },
+    {
+      "id": "e207",
+      "from": "svc_v3_jobs",
+      "to": "svc_v3_spend",
+      "kind": "call",
+      "label": "recordApifyRun"
+    },
+    {
+      "id": "e208",
+      "from": "api_mcp_explore",
+      "to": "svc_v3_spend",
+      "kind": "call",
+      "label": "recordApifyRun (mcp_explore)"
+    },
+    {
+      "id": "e223",
+      "from": "svc_v3_contacts",
+      "to": "svc_v3_batch",
+      "kind": "call",
+      "label": "increment_batch_credits"
+    },
+    {
+      "id": "e209",
+      "from": "svc_v3_mcp_tools",
+      "to": "svc_v3_phones",
+      "kind": "call",
+      "label": "request_contact_phones"
+    },
+    {
+      "id": "e210",
+      "from": "svc_v3_phones",
+      "to": "ext_apollo",
+      "kind": "call",
+      "label": "people/match + waterfall"
+    },
+    {
+      "id": "e211",
+      "from": "svc_v3_phones",
+      "to": "db_account_contacts",
+      "kind": "rw",
+      "label": "phone_status"
+    },
+    {
+      "id": "e212",
+      "from": "ext_apollo",
+      "to": "api_apollo_webhook",
+      "kind": "call",
+      "label": "callback asíncrono del waterfall"
+    },
+    {
+      "id": "e213",
+      "from": "api_apollo_webhook",
+      "to": "svc_v3_phones",
+      "kind": "call",
+      "label": "receivePhoneForV3"
+    },
+    {
+      "id": "e214",
+      "from": "svc_v3_phones",
+      "to": "db_apollo_cache",
+      "kind": "write",
+      "label": "sólo si vacío"
+    },
+    {
+      "id": "e218",
+      "from": "cron_v3_apollo_org",
+      "to": "svc_apollo",
+      "kind": "call",
+      "label": "runApolloOrgEnrichment"
+    },
+    {
+      "id": "e219",
+      "from": "svc_apollo",
+      "to": "db_apollo_org_enrichment",
+      "kind": "rw",
+      "label": "colas checkpoint"
+    },
+    {
+      "id": "e220",
+      "from": "svc_apollo",
+      "to": "db_companies",
+      "kind": "write",
+      "label": "columnas apollo_* (sólo vacías)"
+    },
+    {
+      "id": "e221",
+      "from": "cron_v3_apollo_domain",
+      "to": "svc_apollo",
+      "kind": "call",
+      "label": "PAUSADO (#154)"
+    },
+    {
+      "id": "e224",
+      "from": "cron_v3_apollo_org",
+      "to": "db_cron_exec",
+      "kind": "write"
+    },
+    {
+      "id": "e217",
+      "from": "svc_etl",
+      "to": "db_contact_identities",
+      "kind": "rw",
+      "label": "resolve_contact_id + trigger"
+    },
+    {
+      "id": "e215",
+      "from": "svc_v3_signals",
+      "to": "svc_shared_canonical_signals",
+      "kind": "call"
     }
   ],
   "flows": [
@@ -3520,8 +3912,8 @@
       "id": "f_mcp_tool",
       "name": "Llamada a tool del MCP",
       "version": "v3",
-      "trigger": "Un agente IA invoca una de las 36 tools",
-      "desc": "Todo pasa por un proxy sobre server.tool que instrumenta auditoría y cuota sin perder tipado. mcp_request_logs es a la vez auditoría y contador de rate limit.",
+      "trigger": "Un agente IA invoca una de las 45 tools del servidor estándar o admin",
+      "desc": "Todo pasa por createV3McpHandler: un proxy sobre server.tool instrumenta auditoría y cuota sin perder tipado. El mismo camino sirve al servidor admin, que además exige credencial unrestricted. mcp_request_logs es a la vez auditoría y contador de rate limit.",
       "steps": [
         {
           "n": 1,
@@ -4047,6 +4439,51 @@
           "detail": "Al confirmar, followAccount por fila. Opcionalmente puentea a v2 creando bookmarks para usuarios seleccionados."
         }
       ]
+    },
+    {
+      "id": "f_phones_mcp",
+      "name": "Teléfono pedido por MCP",
+      "version": "v3",
+      "trigger": "Un agente pide teléfonos con request_contact_phones y userConfirmed",
+      "desc": "El pedido y la respuesta están desacoplados: Apollo cobra al aceptar el waterfall y devuelve el número minutos después por webhook. Por eso el estado vive en v3.account_contacts.phone_status y no en la respuesta de la tool.",
+      "steps": [
+        {
+          "n": 1,
+          "nodeId": "svc_v3_mcp_tools",
+          "edgeId": "e209",
+          "detail": "Valida scope contacts:write, cuenta guardada y confirmación."
+        },
+        {
+          "n": 2,
+          "nodeId": "svc_v3_phones",
+          "edgeId": "e211",
+          "detail": "Decide a quién pedir y marca phone_status = pending."
+        },
+        {
+          "n": 3,
+          "nodeId": "ext_apollo",
+          "edgeId": "e210",
+          "detail": "people/match con run_waterfall_phone y webhook_url."
+        },
+        {
+          "n": 4,
+          "nodeId": "api_apollo_webhook",
+          "edgeId": "e212",
+          "detail": "Apollo devuelve el número al webhook."
+        },
+        {
+          "n": 5,
+          "nodeId": "svc_v3_phones",
+          "edgeId": "e213",
+          "detail": "receivePhoneForV3 pasa el estado a received o not_available."
+        },
+        {
+          "n": 6,
+          "nodeId": "db_apollo_cache",
+          "edgeId": "e214",
+          "detail": "El número queda en el cache compartido con v2."
+        }
+      ]
     }
   ],
   "contactPoints": [
@@ -4175,6 +4612,19 @@
       ],
       "desc": "Las tres tablas de hallazgos las escriben SEIS motores distintos (v2_research, v2_manual, v3_news, v3_radar, v3_drilldown, mcp_client, etl_apify, cron_refresh) y desde el 18-ago todos entran por el mismo módulo, que estampa produced_by, dedupe_hash y atribución.",
       "impact": "Es la zona de contacto que MENOS duele hoy y más dolería si se saltea: cualquier .insert() crudo que la esquive vuelve a partir la procedencia, y la procedencia es lo que permite medir qué motor genera qué. Ya pasó: Perplexity escribía directo, y el CHECK de company_news.source estampó 'parallel' durante meses para filas de cinco motores distintos."
+    },
+    {
+      "id": "cp_contact_identity",
+      "title": "Identidad de persona (contact_identities)",
+      "severity": "alta",
+      "nodes": [
+        "svc_etl",
+        "db_contact_identities",
+        "db_contacts",
+        "svc_v3_contacts"
+      ],
+      "desc": "El ETL de v2 resuelve y fusiona personas en public.contact_identities; v3 lee esos contactos para cobertura, decisores y teléfonos. Las fusiones quedan en v3.contact_merges.",
+      "impact": "Un cambio en resolve_contact_id o en las reglas de fusión cambia qué persona ve v3 y qué contactos cuenta v2, a la vez."
     }
   ],
   "optimizations": [
@@ -4205,7 +4655,7 @@
       ],
       "finding": "El if compara el header contra CRON_SECRET y ante fallo solo ejecuta console.warn('[Cleanup Cron] Unauthorized attempt'). No hay return: la ejecución continua y llama a cleanup_old_import_data con service_role.",
       "why": "Cualquiera que conozca la URL puede disparar una purga de datos en producción. El log da una falsa sensacion de que el endpoint esta protegido.",
-      "fix": "RESUELTA el 12-ago-2026. lib/cron-auth.ts (assertCron) unifica las 3+ variantes inline que habían divergido y los 11 crons pasan por ahí. cleanup y process-dictionary, que sólo logueaban y continuaban, ahora devuelven 401."
+      "fix": "RESUELTA el 12-ago-2026. lib/cron-auth.ts (assertCron) unifica las 3+ variantes inline que habían divergido. cleanup y process-dictionary, que sólo logueaban y continuaban, ahora devuelven 401. Re-verificado el 07-dic: las 13 rutas de app/api/cron/ (incluidas las dos de Apollo) pasan por assertCron. La excepción es sync-users, que vive fuera de app/api/cron y conserva su chequeo inline — y por eso nunca corre (ver OPT-17)."
     },
     {
       "id": "OPT-03",
@@ -4233,42 +4683,44 @@
     },
     {
       "id": "OPT-05",
-      "title": "PARCIAL: cron_executions ya tiene RLS, pero sigue sin retención",
+      "title": "EMPEORÓ: cron_executions tiene RLS pero sigue sin retención, y ya va por ~2,1M filas",
       "severity": "media",
       "area": "datos",
       "evidence": [
-        "public.cron_executions (relrowsecurity=false, ~1.3M filas)",
-        "cleanup_old_import_data no la referencia"
+        "public.cron_executions: ~2,1M filas (pg_class, 07-dic); eran ~1,3M el 24-ago",
+        "cleanup_old_import_data purga import_rows, import_batches y debug_events, no cron_executions",
+        "~200k corridas en 30 días: process-queue y process-dictionary (86k cada uno), más los crons de 10 min"
       ],
-      "finding": "La tabla de log de crons ya NO está expuesta: la migración 20260818220610 le habilitó RLS junto a las otras 6 tablas que el Security Advisor marcaba. Lo que sigue abierto es el crecimiento: cleanup_old_import_data no la referencia y hay dos crons corriendo cada minuto.",
+      "finding": "La mitad de seguridad está hecha (RLS desde la migración 20260818220610). La de datos empeoró: en tres meses y medio la tabla sumó ~800k filas, y el cron de enrichment de Apollo agregó otras ~8.600 corridas al mes. Nada la purga.",
       "why": "Es puro costo: infla el tamaño de la base y los backups sin aportar valor pasados unos días. La ausencia de RLS además la expone vía PostgREST.",
       "fix": "Falta sólo la mitad de datos: agregar retención (por ejemplo 14 días) dentro de cleanup_old_import_data o en un cron propio, y evaluar particionado por fecha si se quiere conservar historia. La mitad de seguridad ya está hecha."
     },
     {
       "id": "OPT-06",
-      "title": "16 archivos instancian createClient crudo y saltean los helpers de Supabase",
+      "title": "EMPEORÓ: 12 archivos instancian createClient crudo (dos crons de Apollo nuevos)",
       "severity": "alta",
       "area": "arquitectura",
       "evidence": [
-        "13 archivos con import de @supabase/supabase-js fuera de lib/supabase/",
-        "app/actions/dictionary.ts, 6 rutas de cron, app/api/ingest/upload, app/api/landing-stats, components/v3/navbar.tsx"
+        "grep de import NO type de @supabase/supabase-js fuera de lib/supabase/: 12 archivos, todos con createClient(",
+        "nuevos desde el 24-ago: app/api/cron/v3-apollo-org-enrichment y v3-apollo-domain-lookup",
+        "resto: app/actions/dictionary.ts, 5 crons (cleanup, monitor, process-dictionary, process-queue, refresh-landing-stats), v3-enrich-companies-linkedin, ingest/upload, landing-stats, v3/admin/normalize-country-phase5"
       ],
-      "finding": "13 archivos (eran 16) instancian createClient crudo de @supabase/supabase-js en vez de pasar por lib/supabase/{server,client,admin}.ts. La baja no vino de una limpieza: son archivos que se borraron o reescribieron por otros motivos. El patrón sigue disponible y nada lo impide.",
+      "finding": "Recontado el 07-dic con un criterio más estricto que el anterior: el '13' del 24-ago incluía imports de sólo-tipo (components/v3/navbar.tsx importa el tipo User; account-brief-row.ts el tipo SupabaseClient), que no instancian nada. Con el criterio correcto eran 10 y hoy son 12: los dos crons nuevos de Apollo copiaron el patrón. El lado bueno: los runners de lib/apollo/ reciben el cliente inyectado (import type), así que el crudo queda en la ruta.",
       "why": "Cada instancia manual es una decision de seguridad tomada en silencio: elegir service_role ahi equivale a desactivar RLS para ese camino, y no hay forma de auditarlo de un vistazo. Es exactamente el patron que habilita fugas cross-tenant como la de get_company_signal_summary.",
       "fix": "Centralizar en lib/supabase/*, dejar admin() como único punto que toca service_role con un comentario que justifique cada uso, y agregar una regla de lint que prohiba importar @supabase/supabase-js fuera de lib/supabase/."
     },
     {
       "id": "OPT-07",
-      "title": "La ruta del servidor MCP concentra transporte, auth, cuota y tools — y ahora son tres rutas",
+      "title": "PARCIAL: el andamiaje MCP se factorizó para estándar y admin, no para Explore y Perfiles",
       "severity": "media",
       "area": "arquitectura",
       "evidence": [
-        "app/api/v3/mcp/server/[transport]/route.ts",
-        "lib/v3/mcp-read-tools.ts"
+        "lib/v3/mcp-server-tools.ts (createV3McpHandler, 681 líneas) — usado por server/ (33 líneas) y admin/ (41)",
+        "app/api/v3/mcp/explore/[transport]/route.ts (499) y profiles/[transport]/route.ts (307) siguen con createMcpHandler + withMcpAuth propios"
       ],
-      "finding": "El patrón se replicó en vez de corregirse: a la ruta del MCP estándar (37 tools) se le sumaron la de Explore (8) y la de Perfiles (3), cada una con su propia copia del bloque de transporte, auth, rate limit, mapa de nextAction por código de error y registro de tools. Lo compartido de verdad son las funciones que llaman (mcp-auth, mcp-usage, mcp_request_logs), no el andamiaje de la ruta.",
+      "finding": "El 26-ago (#139) se hizo exactamente el fix propuesto para el servidor estándar: createV3McpHandler recibe el perfil y monta transporte, auth, auditoría y cuota; la ruta quedó en 33 líneas y el servidor admin nació encima sin copiar nada. Explore y Perfiles NO migraron: siguen con su propia copia del bloque de transporte, auth y mapa de nextAction.",
       "why": "Es el archivo de mayor riesgo de conflicto de merge del repo y el mas dificil de testear por partes. Los bugs conocidos (tool citada pero inexistente, DNS que nunca se detecta, búsqueda no determinista) son sintomas de que no hay un contrato verificable por tool.",
-      "fix": "Extraer el andamiaje —createMcpHandler + withMcpAuth + auditoría + el mapa de nextAction— a un factory que reciba el scope y la lista de tools, y dejar en cada ruta sólo sus tools. Hoy un arreglo en el manejo de errores hay que hacerlo tres veces."
+      "fix": "Llevar Explore y Perfiles a la misma factory (con su lista de tools y su scope). Hoy un arreglo en el manejo de errores se hace dos veces en vez de tres."
     },
     {
       "id": "OPT-08",
@@ -4389,6 +4841,47 @@
       "finding": "El actor bebity/linkedin-jobs-scraper recibe titulos de puesto, no una empresa, así que devuelve vacantes de cualquier compania que matchee.",
       "why": "Sin guardrail de pertenencia se atribuyen vacantes ajenas a la cuenta, y como job_postings alimenta al diccionario, la señal falsa termina visible también en la búsqueda de v2. Es contaminacion que cruza de v3 a producción.",
       "fix": "RESUELTA el 19-ago-2026 por los dos lados. En el ORIGEN: se agregó companies.linkedin_company_id y el actor pasó a filtrar por companyId numérico, que es EXACTO y no tiene homónimos. El backfill salió de las vacantes ya cargadas (CSV históricos y runs de Apify guardan el ID en source_data) con dos reglas medidas contra producción: sólo se toma el ID dominante de una compañía si cubre >=80% de sus vacantes, y un ID que apunta a más de una compañía sólo se asigna si una concentra >=90% (caso real: YPF con 135 vacantes contra dos duplicados con 1 cada uno). En la INGESTA: belongsToCompany es lo PRIMERO que corre y descarta lo ajeno, y el resultado reporta cuántas se descartaron —suele ser la mayoría cuando se cae al filtro por nombre."
+    },
+    {
+      "id": "OPT-17",
+      "title": "El cron sync-users no puede ejecutarse",
+      "severity": "media",
+      "area": "operación",
+      "evidence": [
+        "app/api/sync-users/route.ts: sólo exporta POST y valida request.headers.get('x-cron-secret')",
+        "vercel.json: /api/sync-users a las 02:00 todos los días",
+        "app/actions/resend.ts syncAllUsers: createClient() de cookies + auth.admin.listUsers()"
+      ],
+      "finding": "Vercel Cron invoca la ruta por GET y autentica con Authorization: Bearer CRON_SECRET. La ruta no tiene GET (Next responde 405) y, aunque lo tuviera, espera un header x-cron-secret que Vercel no manda. Además syncAllUsers usa el cliente de cookies, sin service_role, para auth.admin.listUsers, que lo exige. Y el mapa lo describía mal: no sincroniza profiles sino la audiencia de Resend.",
+      "why": "Es un cron que figura como activo en vercel.json y en la página de procesamiento del admin ('Diario 2am') pero, según el código, no hace nada. No escribe en cron_executions, así que su ausencia no se ve. Verificado sólo leyendo el código: NO se consultaron los logs de Vercel.",
+      "fix": "Decidir si la sincronización con Resend sigue haciendo falta. Si sí: exportar GET con assertCron y usar el cliente admin. Si no: sacarlo de vercel.json y de app/actions/processing.ts."
+    },
+    {
+      "id": "OPT-18",
+      "title": "La contabilidad de gasto tiene tres agujeros",
+      "severity": "media",
+      "area": "costos",
+      "evidence": [
+        "lib/v3/services/linkedin-company-enrichment.ts llama a Apify (run-sync-get-dataset-items) cada 10 min y nunca a recordApifyRun",
+        "v3.apify_runs.source CHECK: cron_first_pass | cron_monthly | ui_kick | mcp_tool | mcp_explore (no hay valor para el enrichment de LinkedIn)",
+        "lib/v3/services/mcp-cost-summary.ts lee ai_usage_log, contact_enrichment_runs, apify_runs y mcp_batch_jobs; no lee apollo_api_calls"
+      ],
+      "finding": "get_cost_summary se presenta como el resumen del gasto y declara la calidad de cada número, pero no ve: (1) el actor de Apify del enrichment de LinkedIn, el de mayor frecuencia; (2) los reveals de teléfono de Apollo (~5 créditos cada uno, anotados sólo en apollo_api_calls); (3) los créditos del enrichment de organizaciones, por cron y on-demand.",
+      "why": "La instrumentación de #142 existe justamente para poder decir cuánto cuesta una cuenta. Un resumen que omite los caminos automáticos subestima sin avisar.",
+      "fix": "Llamar a recordApifyRun desde runLinkedInEnrichment con un source nuevo, y que get_cost_summary sume los créditos de apollo_api_calls por endpoint (o declare explícitamente que no los incluye)."
+    },
+    {
+      "id": "OPT-19",
+      "title": "Un teléfono pedido queda 'pending' para siempre si el webhook no llega",
+      "severity": "baja",
+      "area": "datos",
+      "evidence": [
+        "lib/v3/services/mcp-contact-phones.ts:222 marca phone_status = 'pending'",
+        "contact-phone-inbox.ts es el único que lo saca de pending; ningún cron toca v3.account_contacts"
+      ],
+      "finding": "Si Apollo acepta el waterfall pero el callback no llega (URL de preview, secreto rotado, caída), el contacto queda pending sin vencimiento, y decidirPedidos lo saltea como 'pedido en curso' en todos los pedidos siguientes.",
+      "why": "El crédito ya se cobró y el contacto queda bloqueado para un reintento. v2 tiene una ventana sobre phone_requested_at (app/actions/apollo.ts:615); v3 no.",
+      "fix": "Tratar como vencido un pending con phone_requested_at más viejo que N horas, en decidirPedidos o en un barrido."
     }
   ],
   "deadCode": [
@@ -4423,7 +4916,7 @@
       "id": "DEAD-03",
       "title": "app/actions/v3/tech-radar.ts sin consumidores",
       "severity": "media",
-      "loc": 340,
+      "loc": 369,
       "evidence": [
         "ningun import de app/actions/v3/tech-radar"
       ],
@@ -4530,21 +5023,21 @@
         "variables del proyecto: APOLLO_WEBHOOK_SECRET y APOLLO_WEBHOOL_SECRET conviven"
       ],
       "finding": "Existen las dos variables, una con 'WEBHOOL' en lugar de 'WEBHOOK'. Es el rastro de un typo que se corrigio sin borrar la vieja.",
-      "verification": "Inventario de variables de entorno del proyecto: ambas presentes.",
+      "verification": "Inventario de variables de entorno del proyecto: ambas presentes (al 24-ago). El 07-dic se confirmó que el código lee SÓLO APOLLO_WEBHOOK_SECRET (webhook, app/actions/apollo.ts y mcp-contact-phones.ts); NO se volvió a verificar si la variable con typo sigue cargada en Vercel.",
       "recommendation": "Confirmar cual lee el código del webhook de Apollo y eliminar la otra. Dos secretos para un mismo proposito hacen ambigua la rotacion."
     },
     {
       "id": "DEAD-12",
-      "title": "Tablas de v3 sin lector: bookmark_dedupe_log y dictionary_term_suggestions",
+      "title": "Tablas de v3 sin LECTOR: bookmark_dedupe_log y dictionary_term_suggestions",
       "severity": "baja",
       "loc": 0,
       "evidence": [
-        "v3.bookmark_dedupe_log",
-        "v3.dictionary_term_suggestions"
+        "v3.dictionary_term_suggestions: ~765 filas, la ESCRIBE suggestDictionaryTerm (jobs-interpreter.ts, radar.ts)",
+        "v3.bookmark_dedupe_log: ~21 filas, sólo la tocan scripts/417 y 419"
       ],
-      "finding": "Ambas existen en el schema v3 pero no aparecen en los patrones de acceso del código de v3 relevados.",
-      "verification": "Cruce entre el inventario de tablas de v3 y los .from() encontrados en lib/v3, app/actions/v3 y app/api/v3.",
-      "recommendation": "Confirmar con un conteo de filas y una revisión de scripts antes de tocarlas: pueden alimentarse desde SQL suelto en scripts/. Si estan vacias y sin lector, borrarlas reduce ruido en el esquema."
+      "finding": "CORREGIDO el 07-dic: la entrada decía que dictionary_term_suggestions no aparecía en el código, y no era cierto. Los agentes de interpretación de vacantes y de radar proponen términos ahí (lib/v3/services/dictionary.ts:291). Lo que falta es quien las LEA: no hay pantalla ni tool que muestre las ~765 sugerencias. bookmark_dedupe_log sí es sólo de scripts.",
+      "verification": "Grep de ambos nombres en app, lib y components, y conteo estimado por pg_class (07-dic).",
+      "recommendation": "dictionary_term_suggestions no es código muerto sino una bandeja sin lector: o se le da una vista en el admin del diccionario, o se deja de escribir. bookmark_dedupe_log puede archivarse."
     },
     {
       "id": "DEAD-13",
@@ -4598,6 +5091,19 @@
       "finding": "next build tenía ignoreBuildErrors activo, así que los errores de tipo no frenaban un deploy. Al montar el gate de CI (typecheck + lint + tests) aparecieron 62 errores de tsc preexistentes y ESLint sin configuración flat.",
       "verification": "Se saldó la deuda en dos pasadas y recién entonces se sacó el flag; hoy un error de tipo rompe el build. En el camino se borraron lib/parallel-extract.ts y lib/search/search-provider.ts, y se corrigió un test con una aserción de query-hash desactualizada que nadie corría.",
       "recommendation": "Nada pendiente. La lección para el mapa: dos de los tres 'código muerto de severidad baja' se fueron solos cuando hubo un gate que los nombrara."
+    },
+    {
+      "id": "DEAD-17",
+      "title": "lib/apollo/usage-stats.ts sin callers",
+      "severity": "baja",
+      "loc": 0,
+      "evidence": [
+        "lib/apollo/usage-stats.ts (fetchUsageStats)",
+        "grep de usage-stats y fetchUsageStats en app, lib y components: sin importadores"
+      ],
+      "finding": "Entró con el trabajo de Apollo del 26-ago. Los scripts 460 y 470 resuelven la cuota con su propia lógica y los runners leen rate limits de las cabeceras (rate-limits.ts).",
+      "verification": "Grep el 07-dic.",
+      "recommendation": "Borrarlo, o usarlo desde get_cost_summary para cerrar el punto (3) de OPT-18."
     }
   ]
 }
